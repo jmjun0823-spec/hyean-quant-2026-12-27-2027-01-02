@@ -50,13 +50,16 @@ def plot_all_charts(
     ax1.set_ylabel("Mean Daily Return (%)")
     ax1.set_title("Chart 1A: Empirical Year-End Event Returns (2006-2026)", fontweight="bold")
     ax1.grid(axis="y", linestyle="--", alpha=0.5)
-    ax1.legend()
+    ax1.legend(loc="upper right")
+
+    all_vals_1a = [v for v in kp_means + kq_means if pd.notna(v)]
+    ax1.set_ylim(min(all_vals_1a) - 0.22, max(all_vals_1a) + 0.18)
     for b in list(bars1) + list(bars2):
         h = b.get_height()
         if pd.notna(h):
             ax1.text(
                 b.get_x() + b.get_width() / 2,
-                h + (0.04 if h >= 0 else -0.09),
+                h + (0.03 if h >= 0 else -0.075),
                 f"{h:+.2f}%",
                 ha="center",
                 fontsize=8.5,
@@ -88,14 +91,23 @@ def plot_all_charts(
     ax1.set_xticks(xr)
     ax1.set_xticklabels(reg_labels)
     ax1.set_ylabel("Annualized Mean Return (%)")
-    p_txt = f"p={pce_stats['kospi_p_value']:.3f}" if pd.notna(pce_stats["kospi_p_value"]) else "p=N/A"
+    p_txt = f"KOSPI p={pce_stats['kospi_p_value']:.3f}" if pd.notna(pce_stats["kospi_p_value"]) else "p=N/A"
     ax1.set_title(f"Chart 2A: Empirical Returns by Core PCE Regime ({p_txt})", fontweight="bold")
     ax1.grid(axis="y", linestyle="--", alpha=0.5)
-    ax1.legend()
+    ax1.legend(loc="lower left")
+
+    all_vals_2a = [v for v in kp_reg + kq_reg if pd.notna(v)]
+    ax1.set_ylim(min(all_vals_2a) - 2.4, max(all_vals_2a) + 2.4)
     for b in list(b1) + list(b2):
         h = b.get_height()
         if pd.notna(h):
-            ax1.text(b.get_x() + b.get_width() / 2, h + (0.6 if h >= 0 else -1.5), f"{h:+.1f}%", ha="center", fontweight="bold")
+            ax1.text(
+                b.get_x() + b.get_width() / 2,
+                h + (0.45 if h >= 0 else -1.15),
+                f"{h:+.1f}%",
+                ha="center",
+                fontweight="bold",
+            )
 
     decoup = events_df["decoupling_dec_pct"].dropna()
     ax2.bar(events_df.loc[decoup.index, "year"], decoup, color="#5d6d7e", edgecolor="black")
