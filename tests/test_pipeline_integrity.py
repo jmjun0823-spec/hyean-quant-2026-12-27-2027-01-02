@@ -26,7 +26,7 @@ def test_required_outputs_exist():
 def test_claims_audit_and_backtest_schemas():
     claims = pd.read_csv(OUT_DIR / "all_yearend_claims_audit.csv")
     assert {"claim_id", "section", "claim", "key_metric", "evidence_type", "status"}.issubset(claims.columns)
-    assert len(claims) == 9
+    assert len(claims) == 13
     assert claims["key_metric"].isna().sum() == 0
 
     bt = pd.read_csv(OUT_DIR / "backtest_summary.csv")
