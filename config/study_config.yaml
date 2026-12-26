@@ -1,0 +1,40 @@
+project:
+  name: "hyean-yearend-pce-dividend-quant-2026"
+  start_date: "2006-01-01"
+  end_date: "2026-12-25"
+  random_seed: 42
+
+real_data:
+  tickers:
+    kospi: "^KS11"
+    kosdaq: "^KQ11"
+    usdkrw: "KRW=X"
+    sp500: "^GSPC"
+    us10y: "^TNX"
+    vix: "^VIX"
+  fred_series:
+    core_pce: "PCEPILFE"
+    fed_funds: "FEDFUNDS"
+  sticky_pce_threshold_yoy: 2.8
+  risk_free_rate_annual: 0.025
+
+# 20% 시나리오 스트레스 테스트 가정 (실제 과거 데이터와 엄격히 분리)
+stress_scenarios:
+  n_paths: 2000
+  horizon_days: 5
+  scenarios:
+    S1_dovish_recovery:
+      label: "S1: Ex-Div Recovery + Dovish FOMC"
+      mean_gap_pct: 0.85
+      vol_mult: 0.90
+      fx_shock_pct: -0.40
+    S2_hawkish_caution:
+      label: "S2: Ex-Div Drag + Hawkish Caution"
+      mean_gap_pct: -1.10
+      vol_mult: 1.35
+      fx_shock_pct: 0.75
+    S3_holiday_gap_shock:
+      label: "S3: Holiday Liquidity Gap + Weak Exports"
+      mean_gap_pct: -2.40
+      vol_mult: 1.85
+      fx_shock_pct: 1.50
