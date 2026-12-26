@@ -44,9 +44,12 @@ def load_real_market_panel(cfg: Dict) -> pd.DataFrame:
     panel = close.rename(columns=inv_map).sort_index()
     panel = panel.ffill().dropna(subset=["kospi", "kosdaq"])
 
-    for col in ["kospi", "kosdaq", "usdkrw", "sp500"]:
+    for col in ["kospi", "kosdaq", "usdkrw", "sp500", "vix"]:
         if col in panel.columns:
             panel[f"{col}_ret"] = panel[col].pct_change()
+
+    if "us10y" in panel.columns:
+        panel["us10y_chg"] = panel["us10y"].diff()
 
     # 실제 FRED 근원 PCE YoY(%) 병합 (발표 지연 반영을 위해 21영업일 shift)
     pce = fetch_fred_series(cfg["real_data"]["fred_series"]["core_pce"], start)
@@ -62,7 +65,7 @@ def load_real_market_panel(cfg: Dict) -> pd.DataFrame:
 
 
 def analyze_yearend_calendar_events(panel: pd.DataFrame) -> pd.DataFrame:
-    """실제 2006~2026년 한국 증시 연말 이벤트(양도세 마감·배당락·폐장일·신년 첫 거래일·산타랠리) 추출."""
+    """실제 2006~2026년 한국 증시 연말 이벤트 및 배당락 회복 소요일 추출."""
     records = []
     years = sorted(panel.index.year.unique())
 
@@ -76,6 +79,19 @@ def analyze_yearend_calendar_events(panel: pd.DataFrame) -> pd.DataFrame:
         tax_day = dec.iloc[-3]
         ex_div_day = dec.iloc[-2]
         close_day = dec.iloc[-1]
+
+        # 배당락 이후 코스피 낙폭 회복 소요일 계산 (최대 20영업일 추적)
+        ex_div_date = dec.index[-2]
+        pre_ex_div_level = float(tax_day["kospi"])
+        if float(ex_div_day["kospi_ret"]) >= 0:
+            recovery_days = 0.0
+        else:
+            after_ex = panel.loc[panel.index > ex_div_date].iloc[:20]
+            recovered = after_ex[after_ex["kospi"] >= pre_ex_div_level]
+            if not recovered.empty:
+                recovery_days = float(after_ex.index.get_loc(recovered.index[0]) + 1)
+            else:
+                recovery_days = np.nan
 
         santa_window = dec.iloc[-5:]
         if len(jan_next) >= 2:
@@ -96,6 +112,7 @@ def analyze_yearend_calendar_events(panel: pd.DataFrame) -> pd.DataFrame:
                 "tax_selling_kosdaq_pct": float(tax_day["kosdaq_ret"] * 100.0),
                 "ex_div_kospi_pct": float(ex_div_day["kospi_ret"] * 100.0),
                 "ex_div_kosdaq_pct": float(ex_div_day["kosdaq_ret"] * 100.0),
+                "ex_div_recovery_days": recovery_days,
                 "closing_day_kospi_pct": float(close_day["kospi_ret"] * 100.0),
                 "closing_day_kosdaq_pct": float(close_day["kosdaq_ret"] * 100.0),
                 "jan_first_kospi_pct": jan_first_ret,
@@ -130,9 +147,12 @@ def analyze_pce_regimes(panel: pd.DataFrame, threshold: float) -> Dict[str, floa
             "normal_kosdaq_ann_pct": np.nan,
             "kospi_t_stat": np.nan,
             "kospi_p_value": np.nan,
+            "kosdaq_t_stat": np.nan,
+            "kosdaq_p_value": np.nan,
         }
 
-    t_stat, p_val = stats.ttest_ind(sticky["kospi_ret"], normal["kospi_ret"], equal_var=False)
+    kp_t, kp_p = stats.ttest_ind(sticky["kospi_ret"], normal["kospi_ret"], equal_var=False)
+    kq_t, kq_p = stats.ttest_ind(sticky["kosdaq_ret"], normal["kosdaq_ret"], equal_var=False)
     return {
         "sticky_n": int(len(sticky)),
         "normal_n": int(len(normal)),
@@ -140,9 +160,33 @@ def analyze_pce_regimes(panel: pd.DataFrame, threshold: float) -> Dict[str, floa
         "normal_kospi_ann_pct": float(normal["kospi_ret"].mean() * 252 * 100.0),
         "sticky_kosdaq_ann_pct": float(sticky["kosdaq_ret"].mean() * 252 * 100.0),
         "normal_kosdaq_ann_pct": float(normal["kosdaq_ret"].mean() * 252 * 100.0),
-        "kospi_t_stat": float(t_stat),
-        "kospi_p_value": float(p_val),
+        "kospi_t_stat": float(kp_t),
+        "kospi_p_value": float(kp_p),
+        "kosdaq_t_stat": float(kq_t),
+        "kosdaq_p_value": float(kq_p),
     }
+
+
+def analyze_macro_correlations(panel: pd.DataFrame) -> Dict[str, float]:
+    """원/달러 환율, 미 10년물 국채금리, VIX와 한국 증시 간 실제 일별 상관계수 검정."""
+    res: Dict[str, float] = {}
+
+    def _corr(col_x: str, col_y: str, prefix: str) -> None:
+        if col_x in panel.columns and col_y in panel.columns:
+            sub = panel[[col_x, col_y]].dropna()
+            if len(sub) >= 30:
+                r, p = stats.pearsonr(sub[col_x], sub[col_y])
+                res[f"{prefix}_r"] = float(r)
+                res[f"{prefix}_p"] = float(p)
+                return
+        res[f"{prefix}_r"] = np.nan
+        res[f"{prefix}_p"] = np.nan
+
+    _corr("usdkrw_ret", "kospi_ret", "fx_kospi")
+    _corr("usdkrw_ret", "kosdaq_ret", "fx_kosdaq")
+    _corr("us10y_chg", "kospi_ret", "us10y_kospi")
+    _corr("vix_ret", "kospi_ret", "vix_kospi")
+    return res
 
 
 def run_empirical_strategy_backtest(
@@ -152,7 +196,6 @@ def run_empirical_strategy_backtest(
     rf_daily = (1.0 + rf_annual) ** (1.0 / 252.0) - 1.0
     df = panel.copy()
 
-    # 미래참조 차단: 모든 시그널은 t-1일 종가 기준으로 t일 수익률에 적용
     pce_sticky = (df["core_pce_yoy"] >= sticky_pce_th).shift(1).fillna(False)
     fx_vol_high = (df["usdkrw_ret"].rolling(20).std() > df["usdkrw_ret"].rolling(252).std()).shift(1).fillna(False)
     is_yearend_week = ((df.index.month == 12) & (df.index.day >= 26)).astype(bool)
